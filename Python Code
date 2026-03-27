@@ -1,0 +1,383 @@
+import math  # Used for infinity values in minimax
+
+# Unicode symbols for displaying chess pieces nicely in the terminal
+symbols = {
+    "K": "♔", "Q": "♕", "R": "♖", "B": "♗", "N": "♘", "P": "♙",
+    "k": "♚", "q": "♛", "r": "♜", "b": "♝", "n": "♞", "p": "♟",
+    ".": "."  # Empty square
+}
+
+# Material values for each piece (used in evaluation)
+# Positive = White advantage, Negative = Black advantage
+piece_values = {
+    "P": 100, "N": 320, "B": 330,
+    "R": 500, "Q": 900, "K": 20000,
+    "p": -100, "n": -320, "b": -330, 
+    "r": -500, "q": -900, "k": -20000
+} 
+
+# Pawn positional scoring (encourages good pawn structure)
+pawn_table = [
+ [0,0,0,0,0,0,0,0],
+ [50,50,50,50,50,50,50,50],
+ [10,10,20,30,30,20,10,10],
+ [5,5,10,25,25,10,5,5],
+ [0,0,0,20,20,0,0,0],
+ [5,-5,-10,0,0,-10,-5,5],
+ [5,10,10,-20,-20,10,10,5],
+ [0,0,0,0,0,0,0,0]
+]
+
+# Knight positional scoring (encourages central control)
+knight_table = [
+ [-50,-40,-30,-30,-30,-30,-40,-50],
+ [-40,-20,0,0,0,0,-20,-40],
+ [-30,0,10,15,15,10,0,-30],
+ [-30,5,15,20,20,15,5,-30],
+ [-30,0,15,20,20,15,0,-30],
+ [-30,5,10,15,15,10,5,-30],
+ [-40,-20,0,5,5,0,-20,-40],
+ [-50,-40,-30,-30,-30,-30,-40,-50]
+]
+
+# Create the initial chess board setup
+def create_board():
+    return [
+        list("rnbqkbnr"),  # Black back rank
+        list("pppppppp"),  # Black pawns
+        list("........"),
+        list("........"),
+        list("........"),
+        list("........"),
+        list("PPPPPPPP"),  # White pawns
+        list("RNBQKBNR")   # White back rank
+    ]
+
+# Print the board with coordinates and Unicode pieces
+def print_board(board):
+    print("\n  a b c d e f g h")
+    for i, row in enumerate(board):
+        print(8 - i, " ".join(symbols[p] for p in row), 8 - i)
+    print("  a b c d e f g h\n")
+
+# Check if coordinates are inside the board
+def in_bounds(x, y):
+    return 0 <= x < 8 and 0 <= y < 8
+
+# Check if two pieces belong to opposite players
+def is_opponent(p1, p2): 
+    return (p1.isupper() and p2.islower()) or (p1.islower() and p2.isupper())
+
+# ---------------- MOVE GENERATION ---------------- #
+
+# Generate all possible (pseudo-legal) moves for a side
+def generate_moves(board, white_turn):
+    moves = []
+
+    # Loop through every square on the board
+    for x in range(8):
+        for y in range(8):
+            piece = board[x][y]
+
+            if piece == ".":  # Skip empty squares
+                continue
+
+            # Skip opponent pieces
+            if white_turn and piece.islower():
+                continue
+            if not white_turn and piece.isupper():
+                continue
+
+            # ---------------- PAWN MOVES ---------------- #
+            if piece.lower() == "p":
+                dir = -1 if piece.isupper() else 1  # White moves up, Black down
+                nx = x + dir
+
+                # Move forward 1 square
+                if in_bounds(nx, y) and board[nx][y] == ".":
+                    moves.append(((x,y),(nx,y)))
+
+                    # Move forward 2 squares from starting position
+                    start_row = 6 if piece.isupper() else 1
+                    nx2 = x + 2 * dir
+                    if x == start_row and in_bounds(nx2, y) and board[nx2][y] == ".":
+                        moves.append(((x,y),(nx2,y)))
+
+                # Capture diagonally
+                for dy in [-1,1]:
+                    ny = y + dy
+                    if in_bounds(nx, ny):
+                        target = board[nx][ny]
+                        if target != "." and is_opponent(piece, target):
+                            moves.append(((x,y),(nx,ny)))
+
+            # ---------------- KNIGHT MOVES ---------------- #
+            elif piece.lower() == "n":
+                # All 8 L-shaped moves
+                for dx, dy in [(2,1),(1,2),(-1,2),(-2,1),(-2,-1),(-1,-2),(1,-2),(2,-1)]:
+                    nx, ny = x+dx, y+dy
+                    if in_bounds(nx, ny):
+                        target = board[nx][ny]
+                        if target == "." or is_opponent(piece, target):
+                            moves.append(((x,y),(nx,ny)))
+
+            # ---------------- SLIDING PIECES (BISHOP, ROOK, QUEEN) ---------------- #
+            elif piece.lower() in ["b","r","q"]:
+                dirs = []
+
+                # Diagonal directions (bishop & queen)
+                if piece.lower() in ["b","q"]:
+                    dirs += [(1,1),(1,-1),(-1,1),(-1,-1)]
+
+                # Straight directions (rook & queen)
+                if piece.lower() in ["r","q"]:
+                    dirs += [(1,0),(-1,0),(0,1),(0,-1)]
+
+                # Move in each direction until blocked
+                for dx, dy in dirs:
+                    nx, ny = x+dx, y+dy
+                    while in_bounds(nx, ny):
+                        target = board[nx][ny]
+
+                        if target == ".":
+                            moves.append(((x,y),(nx,ny)))
+                        else:
+                            if is_opponent(piece, target):
+                                moves.append(((x,y),(nx,ny)))
+                            break  # Stop if blocked
+
+                        nx += dx
+                        ny += dy
+
+            # ---------------- KING MOVES ---------------- #
+            elif piece.lower() == "k":
+                # King moves 1 square in any direction
+                for dx in [-1,0,1]:
+                    for dy in [-1,0,1]:
+                        if dx or dy:
+                            nx, ny = x+dx, y+dy
+                            if in_bounds(nx, ny):
+                                target = board[nx][ny]
+                                if target == "." or is_opponent(piece, target):
+                                    moves.append(((x,y),(nx,ny)))
+
+    return moves
+
+# ---------------- CHECK / LEGALITY ---------------- #
+
+# Find the king's position
+def find_king(board, white):
+    target = "K" if white else "k"
+    for x in range(8):
+        for y in range(8):
+            if board[x][y] == target:
+                return (x, y)
+    return None
+
+# Check if a side is in check
+def is_in_check(board, white):
+    king_pos = find_king(board, white)
+    if king_pos is None:
+        return True  # No king = treated as check
+
+    opponent_moves = generate_moves(board, not white)
+    for _, pos in opponent_moves:
+        if pos == king_pos:
+            return True
+    return False
+
+# Apply a move and return a new board
+def make_move(board, move):
+    new_board = [row[:] for row in board]  # Deep copy
+    (x1,y1),(x2,y2) = move
+    piece = new_board[x1][y1]
+
+    new_board[x2][y2] = piece
+    new_board[x1][y1] = "."
+
+    # Pawn promotion (auto to queen)
+    if piece == "P" and x2 == 0:
+        new_board[x2][y2] = "Q"
+    elif piece == "p" and x2 == 7:
+        new_board[x2][y2] = "q"
+
+    return new_board
+
+# Filter out moves that leave king in check
+def generate_legal_moves(board, white):
+    moves = generate_moves(board, white)
+    legal = []
+    for m in moves:
+        new_board = make_move(board, m)
+        if not is_in_check(new_board, white):
+            legal.append(m)
+    return legal
+
+# ---------------- EVALUATION ---------------- #
+
+# Score the board position
+def evaluate(board):
+    score = 0
+    for x in range(8):
+        for y in range(8):
+            piece = board[x][y]
+            if piece == ".":
+                continue
+
+            value = piece_values.get(piece, 0)
+
+            # Add positional bonuses
+            if piece == "P":
+                value += pawn_table[x][y]
+            elif piece == "p":
+                value -= pawn_table[7-x][y]
+
+            elif piece == "N":
+                value += knight_table[x][y]
+            elif piece == "n":
+                value -= knight_table[7-x][y]
+
+            score += value
+
+    return score
+
+# ---------------- SEARCH (AI) ---------------- #
+
+# Prioritize capture moves first (move ordering)
+def move_score(board, move):
+    (_, _),(x2,y2) = move
+    target = board[x2][y2]
+    if target != ".":
+        return abs(piece_values.get(target, 0))
+    return 0
+
+# Quiescence search (extends evaluation in tactical positions)
+def quiescence(board, alpha, beta, maximizing):
+    stand_pat = evaluate(board)
+
+    # Alpha-beta pruning
+    if maximizing:
+        if stand_pat >= beta:
+            return beta
+        alpha = max(alpha, stand_pat)
+    else:
+        if stand_pat <= alpha:
+            return alpha
+        beta = min(beta, stand_pat)
+
+    # Only explore capture moves
+    moves = generate_legal_moves(board, maximizing)
+    moves = [m for m in moves if board[m[1][0]][m[1][1]] != "."]
+
+    for move in moves:
+        new_board = make_move(board, move)
+        score = quiescence(new_board, alpha, beta, not maximizing)
+
+        if maximizing:
+            alpha = max(alpha, score)
+            if alpha >= beta:
+                break
+        else:
+            beta = min(beta, score)
+            if beta <= alpha:
+                break
+
+    return alpha if maximizing else beta
+
+# Minimax with alpha-beta pruning
+def minimax(board, depth, alpha, beta, maximizing):
+    moves = generate_legal_moves(board, maximizing)
+
+    # Base case
+    if depth == 0 or not moves:
+        if not moves:
+            # Checkmate or stalemate
+            if is_in_check(board, maximizing):
+                return (-math.inf if maximizing else math.inf), None
+            else:
+                return 0, None
+        return quiescence(board, alpha, beta, maximizing), None
+
+    # Order moves (captures first)
+    moves.sort(key=lambda m: move_score(board, m), reverse=True)
+
+    best_move = None
+
+    if maximizing:
+        max_eval = -math.inf
+        for move in moves:
+            new_board = make_move(board, move)
+            eval, _ = minimax(new_board, depth-1, alpha, beta, False)
+            if eval > max_eval:
+                max_eval = eval
+                best_move = move
+            alpha = max(alpha, eval)
+            if beta <= alpha:
+                break
+        return max_eval, best_move
+
+    else:
+        min_eval = math.inf
+        for move in moves:
+            new_board = make_move(board, move)
+            eval, _ = minimax(new_board, depth-1, alpha, beta, True)
+            if eval < min_eval:
+                min_eval = eval
+                best_move = move
+            beta = min(beta, eval)
+            if beta <= alpha:
+                break
+        return min_eval, best_move
+
+# ---------------- INPUT / OUTPUT ---------------- #
+
+# Convert user input like "e2e4" into board coordinates
+def parse_move(move_str):
+    try:
+        y1 = ord(move_str[0]) - ord('a')
+        x1 = 8 - int(move_str[1])
+        y2 = ord(move_str[2]) - ord('a')
+        x2 = 8 - int(move_str[3])
+        return (x1,y1),(x2,y2)
+    except:
+        return None
+
+# Convert move back into readable format
+def move_to_str(move):
+    (x1,y1),(x2,y2) = move
+    return f"{chr(y1+97)}{8-x1}{chr(y2+97)}{8-x2}"
+
+# ---------------- GAME LOOP ---------------- #
+
+if __name__ == "__main__":
+    board = create_board()
+
+    while True:
+        print_board(board)
+
+        # Player move
+        legal_moves = generate_legal_moves(board, True)
+        if not legal_moves:
+            if is_in_check(board, True):
+                print("Checkmate! AI wins.")
+            else:
+                print("Stalemate!")
+            break
+
+        move = parse_move(input("Your move: "))
+        if move not in legal_moves:
+            print("Invalid move.")
+            continue
+
+        board = make_move(board, move)
+
+        # AI move
+        print("AI thinking...")
+        _, ai_move = minimax(board, 3, -math.inf, math.inf, False)
+
+        if ai_move is None:
+            print("Game over!")
+            break
+
+        print("AI plays:", move_to_str(ai_move))
+        board = make_move(board, ai_move)
